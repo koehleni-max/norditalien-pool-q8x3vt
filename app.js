@@ -1,5 +1,6 @@
-/* Winterpool Norditalien – Liste, Filter, Karte, Merkliste, Vergleich. Daten: window.NI_DATEN (daten.js aus
-   alltag/norditalien_seite.py bauen); beim Entwickeln ohne daten.js aus ../unterkuenfte.json. Keine Konten, keine Zaehler. */
+/* Winterpool Norditalien – Liste, Filter, Karte, Merkliste, Vergleich, Fotos. Daten: window.NI_TEILE aus daten/*.js
+   (0-kopf.js + je Gebiet eine Datei, siehe alltag/norditalien_seite.py). Keine Konten, keine Zaehler.
+   Zurueck-Taste: jedes offene Blatt, die Galerie und die Handy-Karte haben einen eigenen Verlaufseintrag (STAPEL). */
 (function () {
 'use strict';
 
@@ -106,13 +107,19 @@ function dauerText(s) { var m = Math.round(s / 60), h = Math.floor(m / 60); retu
 
 // ---------------------------------------------------------------- Start
 function laden() {
- if (window.NI_DATEN) return start(window.NI_DATEN);
- fetch('../unterkuenfte.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(start)
-  .catch(function () { $('#anzahl').textContent = 'Die Daten konnten nicht geladen werden.'; });
+ var teile = window.NI_TEILE || [], kopf = teile.filter(function (t) { return t.titel; })[0];
+ if (!kopf) { $('#anzahl').textContent = 'Die Daten konnten nicht geladen werden.'; return; }
+ var d = {}; Object.keys(kopf).forEach(function (k) { d[k] = kopf[k]; });
+ d.gebiete = teile.filter(function (t) { return t.gebiet; });
+ start(d);
 }
 
 function start(daten) {
  D = daten;
+ // Nach Neuladen mit offenem Blatt im Verlauf: Eintrag als Grundzustand nehmen (sonst braucht Zurueck zwei Tipper)
+ if (history.state && history.state.ni) try { history.replaceState(null, ''); } catch (x) {}
+ // Zurueck soll nur Ebenen schliessen, nicht die Liste an eine alte Stelle springen lassen
+ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
  D.gebiete.forEach(function (g) { g.eintraege.forEach(function (u) { U.push(u); NACH_ID[u.id] = u; }); });
  // gleiche Ortsmitte -> leicht auseinanderziehen, damit auf der Karte jeder Punkt erreichbar bleibt
  var gruppen = {};
@@ -252,8 +259,8 @@ function filterBlattBauen() {
  var startOpt = '<option value="">– kein Startort –</option>' + Object.keys(STARTE).map(function (k) { return '<option value="' + k + '">' + STARTE[k][0] + '</option>'; }).join('');
  var naechte = ''; for (var n = 1; n <= 14; n++) naechte += '<option value="' + n + '">' + n + (n === 1 ? ' Nacht' : ' Nächte') + '</option>';
  $('#filterInhalt').innerHTML =
-  '<div class="fg"><h3>Wie sicher ist der Winterpool?</h3><p class="klein">„Belegt“ heißt: steht so auf der Seite der Unterkunft oder einem Portal – Link in den Details.</p>' +
-   chipsHtml('beleg', [[0, 'Alle'], [1, 'Pool im Winter belegt'], [2, 'Pool und Öffnung belegt']]) + '</div>' +
+  '<div class="fg"><h3>Wie gut belegt?</h3><p class="klein">Der Winterpool ist bei allen belegt – Link in den Details. „Doppelt belegt“ heißt: auch die Öffnungstage im Zeitraum stehen an der Quelle.</p>' +
+   chipsHtml('beleg', [[0, 'Alle'], [2, 'Doppelt belegt']]) + '</div>' +
   '<div class="fg"><h3>Fahrzeit hinter der Grenze</h3><p class="klein">Ab dem nächsten im Winter offenen Übergang, geschätzt.</p>' +
    '<div class="regler"><input type="range" id="fMin" min="10" max="65" step="5" aria-label="höchstens Minuten"><output id="fMinW"></output></div></div>' +
   '<div class="fg"><h3>Grenze zu</h3>' + chipsHtml('land', Object.keys(LAND).filter(function (k) { return land[k]; }).map(function (k) { return [k, LAND[k], land[k]]; }), true) + '</div>' +
@@ -364,14 +371,32 @@ function bergPfad(rnd, basis, hoehe, zacken) {
  while (x < 200) { x += 200 / zacken * (0.6 + rnd() * 0.8); d += ' L' + Math.min(200, x).toFixed(1) + ' ' + (basis - rnd() * hoehe).toFixed(1); }
  return d + ' L200 60 Z';
 }
-function bildHtml(u, klein) {
- var f = farben(u.region), rnd = zufall(hash(u.id)), dampf = '';
+// Fotos: Bild-URLs der Hausseite/des Portals direkt eingebunden (nicht kopiert). Laedt eines nicht, faellt es weg;
+// laedt keines, bleibt die gezeichnete Berg-und-Pool-Grafik darunter als Ersatzbild stehen.
+function fotos(u) {
+ var fs = (u.bilder || []).filter(function (b) { return /^https:\/\//.test(b.url); });
+ if (!FOTO_PROBE) return fs;
+ return fs.map(function (b, i) { return {url: FOTO_PROBE + ['insel', 'vulkan', 'hafen', 'kaufhaus'][(hash(u.id) + i) % 4] + '.jpg', quelle: b.quelle, zeigt: b.zeigt}; });
+}
+// Nur zum Pruefen ohne Netz: ?fotos=<relativer Ordner>/ setzt eigene Platzhalterbilder ein (nur eigene, relative Pfade)
+var FOTO_PROBE = (function () { var l = new URLSearchParams(location.search).get('fotos'); return l && /^(\.\.\/)+[\w.\-\/]+\/$/.test(l) && l.indexOf('//') < 0 ? l : ''; })();
+function fotoStreifen(u, nur1, gross) {
+ var fs = fotos(u); if (nur1) fs = fs.slice(0, 1);
+ if (!fs.length) return '';
+ return '<div class="foto-streifen" data-foto-id="' + esc(u.id) + '">' + fs.map(function (b, i) {
+  return '<figure class="foto"><img src="' + esc(b.url) + '" alt="' + esc(u.name + ' – ' + (b.zeigt || 'Foto')) + '" loading="' + (gross && !i ? 'eager' : 'lazy') +
+   '" decoding="async" referrerpolicy="no-referrer" draggable="false"><figcaption>Foto: ' + esc(b.quelle) + '</figcaption></figure>';
+ }).join('') + '</div>' + (fs.length > 1 ? '<div class="punkte" aria-hidden="true">' + fs.map(function (b, i) { return '<i' + (i ? '' : ' class="an"') + '></i>'; }).join('') + '</div>' +
+  '<button class="bl-pfeil links" type="button" data-blaettern="-1" aria-label="Voriges Foto"></button>' +
+  '<button class="bl-pfeil rechts" type="button" data-blaettern="1" aria-label="Nächstes Foto"></button>' : '');
+}
+function bildHtml(u, klein, gross) {
+ var f = farben(u.region), rnd = zufall(hash(u.id)), dampf = '', streifen = fotoStreifen(u, klein && !gross, gross);
  for (var i = 0; i < 4; i++) dampf += '<i style="left:' + (8 + i * 22 + rnd() * 8).toFixed(0) + '%;animation-delay:' + (rnd() * 5).toFixed(2) + 's"></i>';
- var st = u._st === 2 ? '<span class="abzeichen ok">✓ belegt</span>' : u._st === 1 ? '<span class="abzeichen ok">Pool ✓ · Öffnung prüfen</span>'
-  : '<span class="abzeichen frage">? Winterbetrieb prüfen</span>';
- return '<div class="bild" style="--a:' + f[0] + ';--b:' + f[1] + '"><div class="himmel"></div>' +
+ var st = u._st === 2 ? '<span class="abzeichen ok">✓ Doppelt belegt</span>' : '<span class="abzeichen ok">✓ Pool belegt</span>';
+ return '<div class="bild' + (streifen ? ' mit-foto' : '') + '" style="--a:' + f[0] + ';--b:' + f[1] + '"><div class="himmel"></div>' +
   '<svg class="berge" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true"><path class="h" d="' + bergPfad(rnd, 34, 30, 7) + '"/>' +
-  '<path class="v" d="' + bergPfad(rnd, 50, 26, 5) + '"/></svg><div class="dampf">' + dampf + '</div><div class="wasser"></div>' +
+  '<path class="v" d="' + bergPfad(rnd, 50, 26, 5) + '"/></svg><div class="dampf">' + dampf + '</div><div class="wasser"></div>' + streifen +
   '<div class="min"><b>' + u.grenze.min + ' Min.</b><small>ab Grenze ' + esc(u._ueb ? u._ueb[0] : u.grenze.uebergang) + '</small></div>' +
   (klein ? '' : '<div class="abz">' + st + '<span class="abzeichen">' + esc(POOL[u.pool.art]) + '</span></div>' +
    '<button class="herz" type="button" data-merk="' + esc(u.id) + '" aria-pressed="' + !!MERK[u.id] + '" aria-label="Merken"><svg viewBox="0 0 24 24">' +
@@ -454,8 +479,8 @@ function vergleichZeigen() {
   zeile('Ab Grenze', function (u) { return '<b>' + u.grenze.min + ' Min.</b> · ' + zahl(u.grenze.km) + ' km<br>' + esc(u.grenze.uebergang) + ' (' + esc(LAND[u.grenze.land]) + ')'; }) +
   (REISE.start ? zeile('Ab ' + STARTE[REISE.start][0], function (u) { return START_ZEIT[u.id] != null ? dauerText(START_ZEIT[u.id]) : '–'; }) : '') +
   zeile('Pool', function (u) { return esc(POOL[u.pool.art]) + '<br><span class="nein">' + esc(u.pool.text) + '</span>'; }) +
-  zeile('Winterpool', function (u) { return u.pool.winter === 'sicher' ? '<span class="gut">belegt</span>' : 'prüfen'; }) +
-  zeile('Geöffnet', function (u) { return (u.offen && u.offen.sicher ? '<span class="gut">belegt</span> · ' : 'prüfen · ') + esc(u.offen ? u.offen.text : ''); }) +
+  zeile('Winterpool', function (u) { return u.pool.winter === 'sicher' ? '<span class="gut">belegt</span>' : 'nicht belegt'; }) +
+  zeile('Geöffnet', function (u) { return (u.offen && u.offen.sicher ? '<span class="gut">belegt</span> · ' : 'Tage nicht angegeben · ') + esc(u.offen ? u.offen.text : ''); }) +
   zeile('Preis', function (u) { return u.preis ? esc(u.preis.text) : '<span class="nein">keine Angabe</span>'; }) +
   zeile('Bewertung', function (u) { return u.bewertung ? zahl(bewertung10(u), 1) + ' / 10 (' + esc(u.bewertung.quelle) + ')' : '<span class="nein">–</span>'; }) +
   zeile('Bahnhof', function (u) { return u.anreise && u.anreise.bahnhof ? esc(u.anreise.bahnhof) : '<span class="nein">–</span>'; }) +
@@ -482,16 +507,16 @@ function detailsZeigen(id) {
  var u = NACH_ID[id]; if (!u) return;
  var start = REISE.start ? STARTE[REISE.start] : STARTE.muc, ziel = [u.lat, u.lon];
  var poolOk = u.pool.winter === 'sicher', offenOk = u.offen && u.offen.sicher;
- var h = bildHtml(u, true).replace('class="bild"', 'class="bild d-bild"') +
+ var h = bildHtml(u, true, true).replace('class="bild', 'class="d-bild bild') +
   '<div class="d-kopf"><div><h3>' + esc(u.name) + '</h3><p class="zeile">' + esc(u.art) + esc(sterneText(u)) + ' · ' + esc(u.ort) + ' · ' + esc(u.region) + '</p></div>' +
   (u.bewertung ? '<div class="wertung" style="font-size:20px;font-weight:700">★ ' + zahl(bewertung10(u), 1) + '<span class="zeile" style="font-size:12px;font-weight:400">&nbsp;' + esc(u.bewertung.quelle) + '</span></div>' : '') + '</div>' +
   '<div class="d-knoepfe">' + '<a class="knopf haupt" href="' + esc(u.link) + '" target="_blank" rel="noopener noreferrer">Zur Unterkunft</a>' +
    '<a class="knopf zweit" href="' + esc(bookingLink(u)) + '" target="_blank" rel="noopener noreferrer">Bei Booking ' + (u.buchung ? 'ansehen' : 'suchen') + '</a>' +
    '<button class="knopf zweit" type="button" data-merk="' + esc(u.id) + '" aria-pressed="' + !!MERK[u.id] + '">' + (MERK[u.id] ? '♥ Gemerkt' : '♡ Merken') + '</button></div>' +
   '<div class="d-raster">' +
-   '<div class="kasten ' + (poolOk ? 'ok' : 'frage') + '"><h4>🏊 Pool – ' + (poolOk ? 'im Winter belegt' : 'Winterbetrieb prüfen') + '</h4><p><b>' + esc(POOL[u.pool.art]) + ':</b> ' + esc(u.pool.text) + '</p>' +
+   '<div class="kasten ' + (poolOk ? 'ok' : 'frage') + '"><h4>🏊 Pool – ' + (poolOk ? 'im Winter belegt' : 'Winterbetrieb nicht belegt') + '</h4><p><b>' + esc(POOL[u.pool.art]) + ':</b> ' + esc(u.pool.text) + '</p>' +
     (u.pool.beleg_text ? '<p class="zitat">' + esc(u.pool.beleg_text) + '</p>' : '') + '<p>Quelle: ' + linkHtml(u.pool.beleg, hostVon(u.pool.beleg)) + '</p></div>' +
-   '<div class="kasten ' + (offenOk ? 'ok' : 'frage') + '"><h4>📅 Geöffnet ' + esc(D.zeitraum) + ' – ' + (offenOk ? 'belegt' : 'bitte prüfen') + '</h4><p>' + esc(u.offen ? u.offen.text : 'keine Angabe') + '</p>' +
+   '<div class="kasten ' + (offenOk ? 'ok' : 'frage') + '"><h4>📅 Geöffnet ' + esc(D.zeitraum) + ' – ' + (offenOk ? 'belegt' : 'Tage beim Haus erfragen') + '</h4><p>' + esc(u.offen ? u.offen.text : 'keine Angabe') + '</p>' +
     (u.offen && u.offen.beleg ? '<p>Quelle: ' + linkHtml(u.offen.beleg, hostVon(u.offen.beleg)) + '</p>' : '') + '</div>' +
    '<div class="kasten"><h4>🛂 Grenze</h4><p><b>' + u.grenze.min + ' Min.</b> · ca. ' + zahl(u.grenze.km) + ' km ab ' + esc(u.grenze.uebergang) + ' (' + esc(LAND[u.grenze.land]) + ')</p>' +
     '<p class="zeile">' + esc(u.grenze.quelle) + '</p>' +
@@ -519,17 +544,30 @@ function detailsZeigen(id) {
 }
 
 // ---------------------------------------------------------------- Blaetter + Toast
-var OFFEN = null, VORHER = null;
+// STAPEL: was gerade offen ist (Blatt, Galerie, Handy-Karte), je Ebene ein Verlaufseintrag. Zurueck-Taste und ✕
+// gehen beide ueber history.back() -> popstate schliesst die oberste Ebene; erst ohne offene Ebene verlaesst man die Seite.
+var STAPEL = [], VORHER = null;
+function ebeneAuf(e) { STAPEL.push(e); try { history.pushState({ni: STAPEL.length}, ''); } catch (x) {} }
+function zurueck() { if (STAPEL.length) history.back(); }
+function obenBlatt() { for (var i = STAPEL.length - 1; i >= 0; i--) if (STAPEL[i].blatt) return STAPEL[i].blatt; return null; }
+function ebeneZu() {
+ var e = STAPEL.pop(); if (!e) return;
+ if (e.blatt) {
+  e.blatt.hidden = true;
+  var drunter = obenBlatt();
+  if (drunter) drunter.hidden = false;
+  else { $('#schleier').hidden = true; document.body.style.overflow = ''; if (e.vorher && e.vorher.focus) e.vorher.focus({preventScroll: true}); }
+ } else if (e.karte) ansicht(false, true);
+}
 function blattAuf(sel) {
- if (OFFEN) blattZu(true);
- VORHER = document.activeElement; OFFEN = $(sel); OFFEN.hidden = false; $('#schleier').hidden = false;
- document.body.style.overflow = 'hidden';
- var zu = OFFEN.querySelector('.zu'); if (zu) zu.focus({preventScroll: true});
+ var b = $(sel), oben = STAPEL.length ? STAPEL[STAPEL.length - 1] : null;
+ if (oben && oben.blatt === b) return;                 // schon offen (z. B. Details neu gefuellt)
+ var alt = obenBlatt(); if (alt) alt.hidden = true;    // darunterliegendes Blatt ruht, kommt mit Zurueck wieder
+ ebeneAuf({blatt: b, vorher: alt ? null : document.activeElement});
+ b.hidden = false; $('#schleier').hidden = false; document.body.style.overflow = 'hidden';
+ var zu = b.querySelector('.zu'); if (zu) zu.focus({preventScroll: true});
 }
-function blattZu(still) {
- if (!OFFEN) return; OFFEN.hidden = true; OFFEN = null; $('#schleier').hidden = true; document.body.style.overflow = '';
- if (!still && VORHER && VORHER.focus) VORHER.focus({preventScroll: true});
-}
+function blattZu() { if (obenBlatt()) zurueck(); }
 var TOAST_UHR;
 function toast(t) { var e = $('#toast'); e.textContent = t; e.classList.add('zeigen'); clearTimeout(TOAST_UHR); TOAST_UHR = setTimeout(function () { e.classList.remove('zeigen'); }, 2600); }
 
@@ -537,7 +575,8 @@ function toast(t) { var e = $('#toast'); e.textContent = t; e.classList.add('zei
 function wissenBauen() {
  var tipps = [
   ['📅', 'Stand der Daten', 'Geprüft am ' + new Date(D.stand).toLocaleDateString('de-DE') + ' für den Zeitraum ' + D.zeitraum + '. Preise, Öffnung und freie Zimmer ändern sich – vor dem Buchen beim Anbieter nachsehen.'],
-  ['✅', 'Was „belegt“ heißt', 'Pool und Winterbetrieb stehen auf der Seite der Unterkunft oder einem Portal – der Link steht in den Details. „Prüfen“ heißt: Pool ja, aber die Winteröffnung war nirgends zu lesen. Dann kurz anschreiben oder anrufen.'],
+  ['✅', 'Was „belegt“ heißt', 'Bei jeder Unterkunft hier ist belegt, dass der Pool im Winter nutzbar ist – auf der Seite des Hauses, einem Portal oder in Gästebewertungen aus dem Winter. Der Link steht in den Details. Fehlen nur die genauen Öffnungstage, steht das dort; dann kurz beim Haus nachfragen. Häuser, bei denen sich der Winterbetrieb nicht klären ließ, stehen ganz unten extra.'],
+  ['📷', 'Fotos', 'Die Fotos kommen direkt von der Seite des Hauses oder dem genannten Portal („Foto: …“). Sie zeigen nicht immer den Winter.'],
   ['🛂', 'Nur offene Übergänge', 'Gerechnet wird ab dem nächsten Grenzübergang, der im Winter offen ist. Im Winter zu: Timmelsjoch, Staller Sattel, Stilfser Joch, Umbrail, Splügen, Gavia, Nufenen, Kleiner St. Bernhard. Die Minuten sind aus Straßenkilometern geschätzt.'],
   ['💶', 'Preise lesen', 'Meist „ab“-Preise laut Quelle – mal pro Person, mal pro Zimmer, oft mit Halbpension. Über Weihnachten und Silvester verlangen viele Häuser Mindestaufenthalte.'],
   ['🏷️', 'Booking-Genius', 'Wer bei Booking angemeldet ist und Genius-Stufe hat, sieht in der eigenen App oft günstigere Preise als ohne Anmeldung. Reisedaten im Filter eintragen, dann öffnen die Booking-Links gleich mit Datum und 2 Personen.'],
@@ -547,6 +586,13 @@ function wissenBauen() {
   ['🗺️', 'Karte und Lage', 'Viele Punkte stehen in der Ortsmitte, weil die genaue Lage nicht auf der Quelle stand. Für die echte Adresse in den Details auf „Zur Unterkunft“ tippen.']
  ];
  $('#tipps').innerHTML = tipps.map(function (t) { return '<div class="tipp"><div class="gross">' + t[0] + '</div><b>' + esc(t[1]) + '</b>' + esc(t[2]) + '</div>'; }).join('');
+ var unklar = []; D.gebiete.forEach(function (g) { (g.unklar || []).forEach(function (u) { unklar.push(u); }); });
+ var un = $('#unklar');
+ un.hidden = !unklar.length;
+ un.querySelector('summary').textContent = 'Nicht sicher klärbar (' + unklar.length + ') – Pool vorhanden, Winterbetrieb aber nirgends belegt';
+ un.querySelector('p').textContent = 'Diese Häuser haben laut Quelle einen Pool. Ob er jetzt im Winter offen ist, stand nirgends – deshalb nicht in der Liste oben. Wer eins davon mag: vorher beim Haus nachfragen.';
+ un.querySelector('ul').innerHTML = unklar.sort(function (a, b) { return a.name.localeCompare(b.name, 'de'); }).map(function (u) {
+  return '<li><b>' + linkHtml(u.link, u.name) + '</b> · ' + esc(u.ort) + ' · ' + esc(POOL[u.pool.art] || '') + ' – ' + esc(u.grund_unklar) + '</li>'; }).join('');
  var weg = []; D.gebiete.forEach(function (g) { (g.abgelehnt || []).forEach(function (a) { weg.push(a); }); });
  var det = $('#aussortiert');
  det.querySelector('summary').textContent = 'Geprüft und aussortiert (' + weg.length + ') – warum diese nicht auf der Liste stehen';
@@ -645,7 +691,7 @@ function popupZeigen(u) {
  if (POPUP) POPUP.remove();
  var e = document.createElement('div'); e.className = 'pop';
  e.innerHTML = bildHtml(u, true) + '<div class="pop-in"><b>' + esc(u.name) + '</b>' + esc(u.ort) + ' · ' + esc(POOL[u.pool.art]) +
-  '<br>' + (u._st === 2 ? '✓ Winterpool und Öffnung belegt' : u._st === 1 ? 'Pool belegt · Öffnung prüfen' : 'Winterbetrieb prüfen') +
+  '<br>' + (u._st === 2 ? '✓ Winterpool und Öffnung belegt' : '✓ Winterpool belegt') +
   '<button class="knopf haupt klein" type="button" data-details="' + esc(u.id) + '">Details</button></div>';
  POPUP = new maplibregl.Popup({offset: 14, maxWidth: '260px', closeButton: true}).setLngLat([u._lon, u._lat]).setDOMContent(e).addTo(KARTE);
 }
@@ -661,7 +707,14 @@ function karteHervor(id, an) {
 }
 
 // ---------------------------------------------------------------- Ansicht Liste/Karte
-function ansicht(mitKarte) {
+function handy() { return window.innerWidth < 1100; }
+function karteEbene() { for (var i = 0; i < STAPEL.length; i++) if (STAPEL[i].karte) return true; return false; }
+function ansicht(mitKarte, ausVerlauf) {
+ // Am Handy ist die Karte eine eigene Ansicht ueber der Liste -> eigener Verlaufseintrag
+ if (!ausVerlauf && handy()) {
+  if (mitKarte && !karteEbene()) ebeneAuf({karte: true});
+  else if (!mitKarte && karteEbene()) { zurueck(); return; }
+ }
  document.body.classList.toggle('mit-karte', mitKarte);
  $('#umschalterText').textContent = mitKarte ? (window.innerWidth >= 1100 ? 'Karte ausblenden' : 'Liste') : 'Karte';
  $('#koppelnFeld').hidden = !mitKarte || window.innerWidth < 1100;
@@ -728,6 +781,7 @@ function ereignisse() {
   filterBlattSync(); zeigen();
  });
  $('#karten').addEventListener('click', function (e) {
+  if (e.target.closest('[data-blaettern]')) return;   // Foto-Pfeile blaettern nur, oeffnen nichts
   var h = e.target.closest('[data-merk]'); if (h) { e.stopPropagation(); merken(h.dataset.merk); return; }
   if (e.target.closest('.vergl')) return;
   var k = e.target.closest('.ku'); if (k) detailsZeigen(k.dataset.id);
@@ -737,6 +791,8 @@ function ereignisse() {
  $('#karten').addEventListener('mouseover', function (e) { var k = e.target.closest('.ku'); if (k) karteHervor(k.dataset.id, true); });
  $('#karten').addEventListener('mouseout', function (e) { var k = e.target.closest('.ku'); if (k) karteHervor(k.dataset.id, false); });
  document.addEventListener('click', function (e) {
+  var bl = e.target.closest('[data-blaettern]'); if (bl) { e.stopPropagation(); blaettern(bl.parentNode.querySelector('.foto-streifen, .galerie-streifen'), +bl.dataset.blaettern); return; }
+  var gf = e.target.closest('#detailInhalt .foto'); if (gf) { galerieZeigen(gf.parentNode.dataset.fotoId, [].indexOf.call(gf.parentNode.children, gf)); return; }
   var d = e.target.closest('[data-details]'); if (d) { detailsZeigen(d.dataset.details); return; }
   var m = e.target.closest('#detailInhalt [data-merk]'); if (m) { merken(m.dataset.merk); m.textContent = MERK[m.dataset.merk] ? '♥ Gemerkt' : '♡ Merken'; return; }
   var a = e.target.closest('[data-aktion]'); if (!a) return;
@@ -751,10 +807,31 @@ function ereignisse() {
   else if (was === 'geteiltAus') { F.geteilt = null; history.replaceState(null, '', location.pathname); $('#geteilt').hidden = true; zeigen(); }
  });
  $('#schleier').addEventListener('click', function () { blattZu(); });
- document.addEventListener('keydown', function (e) { if (e.key === 'Escape') blattZu(); });
+ document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') blattZu();
+  else if (!$('#galerieBlatt').hidden && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) blaettern($('#galerieStreifen'), e.key === 'ArrowRight' ? 1 : -1);
+ });
+ window.addEventListener('popstate', function (e) {
+  var ziel = (e.state && e.state.ni) || 0;
+  while (STAPEL.length > ziel) ebeneZu();
+ });
+ // Foto laedt nicht -> raus; keins mehr da -> gezeichnetes Ersatzbild bleibt
+ document.addEventListener('error', function (e) {
+  var img = e.target; if (!img || img.tagName !== 'IMG' || !img.closest('.foto') || img.closest('#galerieBlatt')) return;
+  var fig = img.closest('.foto'), streifen = fig.parentNode, rahmen = streifen.parentNode;
+  fig.remove();
+  var punkte = rahmen.querySelector('.punkte'); if (punkte && punkte.lastElementChild) punkte.lastElementChild.remove();
+  var n = streifen.children.length;
+  if (n < 2) $$('.punkte, .bl-pfeil', rahmen).forEach(function (x) { if (x.parentNode === rahmen) x.remove(); });
+  if (!n) { streifen.remove(); rahmen.classList.remove('mit-foto'); }
+  fotoPunkte(streifen);
+ }, true);
+ document.addEventListener('scroll', function (e) {
+  var s = e.target; if (s.classList && (s.classList.contains('foto-streifen') || s.classList.contains('galerie-streifen'))) fotoPunkte(s);
+ }, true);
  $('#umschalter').addEventListener('click', function () {
   var an = !document.body.classList.contains('mit-karte'); ansicht(an);
-  if (window.innerWidth < 1100) window.scrollTo({top: $('#liste').offsetTop - $('#leiste').offsetHeight, behavior: 'auto'});
+  if (handy()) window.scrollTo({top: $('#liste').offsetTop - $('#leiste').offsetHeight, behavior: 'auto'});
  });
  $('#heldKarte').addEventListener('click', function () { ansicht(true); $('#liste').scrollIntoView({behavior: WENIG ? 'auto' : 'smooth'}); });
  $('#koppeln').addEventListener('change', function (e) { KOPPELN = e.target.checked; if (KARTE) KARTE_GRENZEN = KARTE.getBounds(); zeigen(); });
@@ -769,6 +846,36 @@ function ereignisse() {
  if (REISE.start) startZeitenHolen();
 }
 function blattAufFilter() { filterBlattSync(); blattAuf('#filterBlatt'); }
+
+// ---------------------------------------------------------------- Fotos blaettern + Galerie
+function blaettern(streifen, r) {
+ if (!streifen) return;
+ var b = streifen.clientWidth, i = Math.round(streifen.scrollLeft / b) + r, n = streifen.children.length;
+ i = (i + n) % n;   // am Ende wieder zum ersten
+ streifen.scrollTo({left: i * b, behavior: WENIG ? 'auto' : 'smooth'});
+}
+function fotoPunkte(streifen) {
+ if (!streifen || !streifen.parentNode) return;
+ var i = Math.round(streifen.scrollLeft / Math.max(1, streifen.clientWidth));
+ var p = streifen.parentNode.querySelector('.punkte');
+ if (p) [].forEach.call(p.children, function (x, j) { x.classList.toggle('an', j === i); });
+ if (streifen.id === 'galerieStreifen') $('#galerieZahl').textContent = (i + 1) + ' / ' + streifen.children.length;
+}
+function galerieZeigen(id, start) {
+ var u = NACH_ID[id]; if (!u) return;
+ // nur die Fotos, die im Detail-Streifen geladen haben (kaputte sind dort schon raus)
+ var da = $$('#detailInhalt .foto img').map(function (i) { return i.getAttribute('src'); });
+ var fs = fotos(u).filter(function (b) { return da.indexOf(b.url) >= 0; });
+ if (!fs.length) return;
+ var s = $('#galerieStreifen');
+ s.innerHTML = fs.map(function (b) {
+  return '<figure class="g-foto"><img src="' + esc(b.url) + '" alt="' + esc(u.name + ' – ' + (b.zeigt || 'Foto')) + '" referrerpolicy="no-referrer" decoding="async">' +
+   '<figcaption>' + esc(b.zeigt || '') + (b.zeigt ? ' · ' : '') + 'Foto: ' + esc(b.quelle) + '</figcaption></figure>'; }).join('');
+ $('#galerieTitel').textContent = u.name;
+ $$('#galerieBlatt .bl-pfeil').forEach(function (x) { x.hidden = fs.length < 2; });
+ blattAuf('#galerieBlatt');
+ s.scrollLeft = (start || 0) * s.clientWidth; fotoPunkte(s);
+}
 
 laden();
 })();

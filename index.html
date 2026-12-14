@@ -93,6 +93,7 @@
  <section class="wissen" id="wissen">
   <h2>Gut zu wissen</h2>
   <div class="tipps" id="tipps"></div>
+  <details class="aussortiert" id="unklar"><summary></summary><p class="klein"></p><ul></ul></details>
   <details class="aussortiert" id="aussortiert"><summary></summary><ul></ul></details>
  </section>
 </main>
@@ -131,9 +132,20 @@
  <div class="blatt-inhalt" id="vergleichInhalt"></div>
 </section>
 
+<section class="galerie" id="galerieBlatt" role="dialog" aria-modal="true" aria-label="Fotos" hidden>
+ <div class="galerie-kopf"><button class="rund zu" type="button" data-aktion="schliessen" aria-label="Schließen">✕</button><span id="galerieTitel"></span><span id="galerieZahl"></span></div>
+ <div class="galerie-streifen" id="galerieStreifen"></div>
+ <button class="bl-pfeil links" type="button" data-blaettern="-1" aria-label="Voriges Foto"></button>
+ <button class="bl-pfeil rechts" type="button" data-blaettern="1" aria-label="Nächstes Foto"></button>
+</section>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="daten.js"></script>
+<script src="daten/0-kopf.js"></script>
+<script src="daten/1-suedtirol-west.js"></script>
+<script src="daten/2-pustertal-friaul.js"></script>
+<script src="daten/3-lombardei.js"></script>
+<script src="daten/4-nordwest.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
